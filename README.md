@@ -62,6 +62,7 @@ exaggeration = 0.5
 cfg_weight = 0.5
 temperature = 0.8
 audio_prompt_path = ""
+max_chars = 700
 ```
 
 To use a reference voice, place a WAV file under `files/ref/` and set:
@@ -81,6 +82,7 @@ Useful generation options:
 -e, --expression   Expressiveness/emotional intensity. Default: 0.5
 -g, --guidance     Classifier-free guidance strength. Default: 0.5
 -t, --temperature  Sampling randomness. Default: 0.8
+--max-chars        Maximum characters per generation chunk. Default: 700
 ```
 
 Higher `temperature` can make speech less deterministic, but may also increase
@@ -88,6 +90,16 @@ instability or artifacts.
 
 The underlying Chatterbox option names are still accepted as aliases:
 `--language-id`, `--audio-prompt`, `--exaggeration`, and `--cfg-weight`.
+
+Long texts are split into smaller chunks before generation to avoid Chatterbox
+running out of memory on very large inputs.
+
+If a long text still fails or sounds odd at chunk boundaries, try lowering
+`max_chars`:
+
+```bash
+readaloud long.txt --max-chars 500
+```
 
 ## Tempo
 

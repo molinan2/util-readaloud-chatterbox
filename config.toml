@@ -5,6 +5,7 @@ exaggeration = 0.5
 cfg_weight = 0.6
 temperature = 1.0
 audio_prompt_path = ""
+max_chars = 700
 
 [paths]
 input_dir = "files/in"

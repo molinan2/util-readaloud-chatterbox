@@ -3,16 +3,17 @@ from contextlib import contextmanager
 import logging
 import os
 from pathlib import Path
+import re
 import sys
 import tomllib
 import warnings
+import wave
 
 
 os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
 
 import torch
-import torchaudio as ta
 from chatterbox.mtl_tts import ChatterboxMultilingualTTS
 
 
@@ -23,9 +24,11 @@ DEFAULT_EXAGGERATION = 0.5
 DEFAULT_CFG_WEIGHT = 0.5
 DEFAULT_TEMPERATURE = 0.8
 DEFAULT_AUDIO_PROMPT_PATH = ""
+DEFAULT_MAX_CHARS = 700
 DEFAULT_INPUT_DIR = Path("files/in")
 DEFAULT_OUTPUT_DIR = Path("files/out")
 INPUT_SUFFIXES = {".txt", ".md"}
+SENTENCE_BOUNDARY_RE = re.compile(r"(?<=[.!?…])\s+")
 
 
 class FilteredStdout:
@@ -127,6 +130,11 @@ def parse_args() -> argparse.Namespace:
         type=float,
         help="Sampling temperature. Overrides config.toml.",
     )
+    parser.add_argument(
+        "--max-chars",
+        type=int,
+        help="Maximum text characters per Chatterbox generation chunk.",
+    )
     return parser.parse_args()
 
 
@@ -138,6 +146,7 @@ def load_config(config_path: Path = DEFAULT_CONFIG_PATH) -> dict:
         "cfg_weight": DEFAULT_CFG_WEIGHT,
         "temperature": DEFAULT_TEMPERATURE,
         "audio_prompt_path": DEFAULT_AUDIO_PROMPT_PATH,
+        "max_chars": DEFAULT_MAX_CHARS,
         "input_dir": DEFAULT_INPUT_DIR,
         "output_dir": DEFAULT_OUTPUT_DIR,
     }
@@ -163,6 +172,7 @@ def load_config(config_path: Path = DEFAULT_CONFIG_PATH) -> dict:
     config["audio_prompt_path"] = chatterbox_config.get(
         "audio_prompt_path", config["audio_prompt_path"]
     )
+    config["max_chars"] = int(chatterbox_config.get("max_chars", config["max_chars"]))
     config["input_dir"] = Path(paths_config.get("input_dir", config["input_dir"]))
     config["output_dir"] = Path(paths_config.get("output_dir", config["output_dir"]))
 
@@ -232,6 +242,67 @@ def audio_prompt_or_none(audio_prompt_path: Path | None) -> str | None:
     return str(audio_prompt_path)
 
 
+def split_long_text(text: str, max_chars: int) -> list[str]:
+    paragraphs = [paragraph.strip() for paragraph in re.split(r"\n\s*\n+", text)]
+    chunks = []
+    current = ""
+
+    for paragraph in paragraphs:
+        if not paragraph:
+            continue
+
+        for sentence in SENTENCE_BOUNDARY_RE.split(paragraph):
+            sentence = sentence.strip()
+            if not sentence:
+                continue
+
+            if len(sentence) > max_chars:
+                if current:
+                    chunks.append(current)
+                    current = ""
+                chunks.extend(split_oversized_text(sentence, max_chars))
+                continue
+
+            next_chunk = f"{current} {sentence}".strip() if current else sentence
+            if len(next_chunk) <= max_chars:
+                current = next_chunk
+            else:
+                chunks.append(current)
+                current = sentence
+
+        if current:
+            chunks.append(current)
+            current = ""
+
+    if current:
+        chunks.append(current)
+
+    return chunks
+
+
+def split_oversized_text(text: str, max_chars: int) -> list[str]:
+    chunks = []
+    current = ""
+    for word in text.split():
+        next_chunk = f"{current} {word}".strip() if current else word
+        if len(next_chunk) <= max_chars:
+            current = next_chunk
+        else:
+            if current:
+                chunks.append(current)
+            current = word
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def write_wav_chunk(output_file: wave.Wave_write, wav: torch.Tensor) -> int:
+    samples = wav.detach().cpu().squeeze().clamp(-1, 1)
+    pcm = (samples.numpy() * 32767).astype("int16")
+    output_file.writeframes(pcm.tobytes())
+    return int(samples.numel())
+
+
 def convert_file(
     model: ChatterboxMultilingualTTS,
     input_path: Path,
@@ -241,6 +312,7 @@ def convert_file(
     exaggeration: float,
     cfg_weight: float,
     temperature: float,
+    max_chars: int,
 ) -> bool:
     if not validate_paths(input_path, output_path):
         return False
@@ -252,16 +324,36 @@ def convert_file(
         return False
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    wav = model.generate(
-        text,
-        language_id=language_id,
-        audio_prompt_path=audio_prompt_or_none(audio_prompt_path),
-        exaggeration=exaggeration,
-        cfg_weight=cfg_weight,
-        temperature=temperature,
-    )
-    ta.save(str(output_path), wav, model.sr)
-    print(f"Generated {output_path}")
+    chunks = split_long_text(text, max_chars=max_chars)
+    prompt_path = audio_prompt_or_none(audio_prompt_path)
+
+    print(f"Text chunks: {len(chunks)}")
+    chunks_written = 0
+    frames_written = 0
+    with wave.open(str(output_path), "wb") as output_file:
+        output_file.setnchannels(1)
+        output_file.setsampwidth(2)
+        output_file.setframerate(model.sr)
+
+        for index, chunk in enumerate(chunks, start=1):
+            print(f"Generating chunk {index}/{len(chunks)}")
+            wav = model.generate(
+                chunk,
+                language_id=language_id,
+                audio_prompt_path=prompt_path,
+                exaggeration=exaggeration,
+                cfg_weight=cfg_weight,
+                temperature=temperature,
+            )
+            frames_written += write_wav_chunk(output_file, wav)
+            chunks_written += 1
+
+    if chunks_written == 0:
+        print(f"Skipping {input_path}: no audio was generated")
+        return False
+
+    seconds = frames_written / model.sr
+    print(f"Generated {output_path} ({chunks_written} chunks, {seconds:.1f}s)")
     return True
 
 
@@ -284,6 +376,7 @@ def convert_many(
     exaggeration: float,
     cfg_weight: float,
     temperature: float,
+    max_chars: int,
     output_dir: Path | None = None,
 ) -> int:
     if not input_paths:
@@ -302,6 +395,7 @@ def convert_many(
             exaggeration=exaggeration,
             cfg_weight=cfg_weight,
             temperature=temperature,
+            max_chars=max_chars,
         ):
             success_count += 1
 
@@ -334,6 +428,7 @@ def main() -> int:
     temperature = (
         args.temperature if args.temperature is not None else config["temperature"]
     )
+    max_chars = args.max_chars if args.max_chars is not None else config["max_chars"]
 
     if input_path is None and args.output is not None:
         print("Output file cannot be used in default batch mode. Pass an input file too.")
@@ -358,6 +453,7 @@ def main() -> int:
             exaggeration=exaggeration,
             cfg_weight=cfg_weight,
             temperature=temperature,
+            max_chars=max_chars,
             output_dir=output_dir,
         )
 
@@ -379,6 +475,7 @@ def main() -> int:
             exaggeration=exaggeration,
             cfg_weight=cfg_weight,
             temperature=temperature,
+            max_chars=max_chars,
         )
 
     output_path = args.output or default_output_path(input_path)
@@ -395,6 +492,7 @@ def main() -> int:
         exaggeration=exaggeration,
         cfg_weight=cfg_weight,
         temperature=temperature,
+        max_chars=max_chars,
     )
     return 0 if success else 1
 
