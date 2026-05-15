@@ -40,31 +40,51 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "-i",
+        "--input",
+        dest="input_option",
+        type=Path,
+        help="Input .txt/.md file or directory. Same as positional input.",
+    )
+    parser.add_argument(
         "-o",
         "--output",
         type=Path,
         help="Output .wav file. Only valid when input is a single file.",
     )
     parser.add_argument(
+        "-l",
+        "--language",
         "--language-id",
+        dest="language",
         help="Chatterbox language id. Overrides config.toml.",
     )
     parser.add_argument(
+        "-r",
+        "--reference",
         "--audio-prompt",
+        dest="reference",
         type=Path,
         help="Reference audio prompt WAV. Overrides config.toml.",
     )
     parser.add_argument(
+        "-e",
+        "--expression",
         "--exaggeration",
+        dest="expression",
         type=float,
         help="Emotion/expression amount. Overrides config.toml.",
     )
     parser.add_argument(
+        "-g",
+        "--guidance",
         "--cfg-weight",
+        dest="guidance",
         type=float,
         help="CFG weight. Overrides config.toml.",
     )
     parser.add_argument(
+        "-t",
         "--temperature",
         type=float,
         help="Sampling temperature. Overrides config.toml.",
@@ -250,30 +270,35 @@ def main() -> int:
     args = parse_args()
     config = load_config()
 
-    language_id = args.language_id or config["language_id"]
+    if args.input is not None and args.input_option is not None:
+        print("Input can be provided either positionally or with -i/--input, not both.")
+        return 1
+
+    input_path = args.input_option or args.input
+    language_id = args.language or config["language_id"]
     audio_prompt_path = (
-        args.audio_prompt
-        if args.audio_prompt is not None
+        args.reference
+        if args.reference is not None
         else Path(config["audio_prompt_path"])
         if config["audio_prompt_path"]
         else None
     )
     exaggeration = (
-        args.exaggeration if args.exaggeration is not None else config["exaggeration"]
+        args.expression if args.expression is not None else config["exaggeration"]
     )
-    cfg_weight = args.cfg_weight if args.cfg_weight is not None else config["cfg_weight"]
+    cfg_weight = args.guidance if args.guidance is not None else config["cfg_weight"]
     temperature = (
         args.temperature if args.temperature is not None else config["temperature"]
     )
 
-    if args.input is None and args.output is not None:
+    if input_path is None and args.output is not None:
         print("Output file cannot be used in default batch mode. Pass an input file too.")
         return 1
 
     device = resolve_device(config["device"])
     patch_torch_load_for_mps(device)
 
-    if args.input is None:
+    if input_path is None:
         input_dir = config["input_dir"]
         output_dir = config["output_dir"]
         input_paths = find_batch_inputs(input_dir)
@@ -293,14 +318,14 @@ def main() -> int:
             output_dir=output_dir,
         )
 
-    if args.input.is_dir():
+    if input_path.is_dir():
         if args.output is not None:
             print("Output file cannot be used when input is a directory.")
             return 1
 
-        input_paths = find_batch_inputs(args.input)
+        input_paths = find_batch_inputs(input_path)
         if not input_paths:
-            print(f"No .txt or .md files found in {args.input}/")
+            print(f"No .txt or .md files found in {input_path}/")
             return 1
         print(f"Loading Chatterbox Multilingual on {device}")
         model = ChatterboxMultilingualTTS.from_pretrained(device=device)
@@ -314,15 +339,15 @@ def main() -> int:
             temperature=temperature,
         )
 
-    output_path = args.output or default_output_path(args.input)
-    if not validate_paths(args.input, output_path):
+    output_path = args.output or default_output_path(input_path)
+    if not validate_paths(input_path, output_path):
         return 1
 
     print(f"Loading Chatterbox Multilingual on {device}")
     model = ChatterboxMultilingualTTS.from_pretrained(device=device)
     success = convert_file(
         model=model,
-        input_path=args.input,
+        input_path=input_path,
         output_path=output_path,
         language_id=language_id,
         audio_prompt_path=audio_prompt_path,

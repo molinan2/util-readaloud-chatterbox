@@ -44,6 +44,12 @@ Explicit output:
 readaloud notes.txt -o notes.wav
 ```
 
+You can also pass input with `-i`:
+
+```bash
+readaloud -i notes.txt -o notes.wav
+```
+
 ## Config
 
 Defaults live in `config.toml`.
@@ -70,13 +76,18 @@ If `audio_prompt_path` is empty, Chatterbox generates without a reference clip.
 Useful generation options:
 
 ```text
---exaggeration  Expressiveness/emotional intensity. Default: 0.5
---cfg-weight    Classifier-free guidance strength. Default: 0.5
---temperature   Sampling randomness. Default: 0.8
+-l, --language     Language id. Default: es
+-r, --reference    Reference audio prompt WAV
+-e, --expression   Expressiveness/emotional intensity. Default: 0.5
+-g, --guidance     Classifier-free guidance strength. Default: 0.5
+-t, --temperature  Sampling randomness. Default: 0.8
 ```
 
 Higher `temperature` can make speech less deterministic, but may also increase
 instability or artifacts.
+
+The underlying Chatterbox option names are still accepted as aliases:
+`--language-id`, `--audio-prompt`, `--exaggeration`, and `--cfg-weight`.
 
 ## Tempo
 
