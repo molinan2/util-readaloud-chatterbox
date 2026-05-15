@@ -1,8 +1,15 @@
 import argparse
+from contextlib import contextmanager
+import logging
 import os
 from pathlib import Path
+import sys
 import tomllib
 import warnings
+
+
+os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
 
 import torch
 import torchaudio as ta
@@ -21,8 +28,39 @@ DEFAULT_OUTPUT_DIR = Path("files/out")
 INPUT_SUFFIXES = {".txt", ".md"}
 
 
+class FilteredStdout:
+    def __init__(self, wrapped, blocked_fragments: tuple[str, ...]):
+        self.wrapped = wrapped
+        self.blocked_fragments = blocked_fragments
+
+    def write(self, text: str) -> int:
+        if any(fragment in text for fragment in self.blocked_fragments) or text == "\n":
+            return len(text)
+        return self.wrapped.write(text)
+
+    def flush(self) -> None:
+        self.wrapped.flush()
+
+    def isatty(self) -> bool:
+        return self.wrapped.isatty()
+
+
+@contextmanager
+def suppress_library_stdout(*blocked_fragments: str):
+    original_stdout = sys.stdout
+    sys.stdout = FilteredStdout(original_stdout, blocked_fragments)
+    try:
+        yield
+    finally:
+        sys.stdout = original_stdout
+
+
 def configure_library_noise() -> None:
-    os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+    logging.getLogger("huggingface_hub").setLevel(logging.ERROR)
+    logging.getLogger("transformers").setLevel(logging.ERROR)
+    logging.getLogger("chatterbox.models.t3.inference.alignment_stream_analyzer").setLevel(
+        logging.ERROR
+    )
     warnings.filterwarnings("ignore", category=FutureWarning)
 
 
@@ -154,6 +192,12 @@ def patch_torch_load_for_mps(device: str) -> None:
         return original_torch_load(*args, **kwargs)
 
     torch.load = patched_torch_load
+
+
+def load_model(device: str) -> ChatterboxMultilingualTTS:
+    print(f"Loading Chatterbox Multilingual on {device}")
+    with suppress_library_stdout("loaded PerthNet"):
+        return ChatterboxMultilingualTTS.from_pretrained(device=device)
 
 
 def validate_paths(input_path: Path, output_path: Path) -> bool:
@@ -305,8 +349,7 @@ def main() -> int:
         if not input_paths:
             print(f"No .txt or .md files found in {input_dir}/")
             return 1
-        print(f"Loading Chatterbox Multilingual on {device}")
-        model = ChatterboxMultilingualTTS.from_pretrained(device=device)
+        model = load_model(device)
         return convert_many(
             model=model,
             input_paths=input_paths,
@@ -327,8 +370,7 @@ def main() -> int:
         if not input_paths:
             print(f"No .txt or .md files found in {input_path}/")
             return 1
-        print(f"Loading Chatterbox Multilingual on {device}")
-        model = ChatterboxMultilingualTTS.from_pretrained(device=device)
+        model = load_model(device)
         return convert_many(
             model=model,
             input_paths=input_paths,
@@ -343,8 +385,7 @@ def main() -> int:
     if not validate_paths(input_path, output_path):
         return 1
 
-    print(f"Loading Chatterbox Multilingual on {device}")
-    model = ChatterboxMultilingualTTS.from_pretrained(device=device)
+    model = load_model(device)
     success = convert_file(
         model=model,
         input_path=input_path,
