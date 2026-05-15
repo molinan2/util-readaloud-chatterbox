@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "util-readaloud-chatterbox"
+version = "0.1.0"
+description = "Generate WAV audio from text and Markdown files using Chatterbox."
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "chatterbox-tts",
+]
+
+[project.scripts]
+readaloud = "read_aloud:main"
+
+[tool.setuptools]
+py-modules = ["read_aloud"]
+
+[tool.setuptools.package-dir]
+"" = "src"

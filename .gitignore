@@ -1,0 +1,17 @@
+.DS_Store
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+files/**
+!files/
+!files/in/
+!files/out/
+!files/ref/
+!files/ref/*.wav
+!files/in/.gitkeep
+!files/out/.gitkeep
+!files/ref/.gitkeep

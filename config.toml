@@ -1,0 +1,11 @@
+[chatterbox]
+language_id = "es"
+device = "auto"
+exaggeration = 0.5
+cfg_weight = 0.6
+temperature = 1.0
+audio_prompt_path = ""
+
+[paths]
+input_dir = "files/in"
+output_dir = "files/out"
