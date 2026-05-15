@@ -12,6 +12,7 @@ files/**
 !files/out/
 !files/ref/
 !files/ref/*.wav
+!files/ref/*.txt
 !files/in/.gitkeep
 !files/out/.gitkeep
 !files/ref/.gitkeep
